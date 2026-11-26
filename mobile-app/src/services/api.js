@@ -1,3 +1,5 @@
+import { Alert } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BASE_URL } from '../constants/config';
 
 // Central API Request Helper
@@ -43,16 +45,29 @@ export const signupUser = (username, password) =>
     body: { username, password },
   });
 
-// --- SERVICES API ---
+// --- SERVICES & SERVICEABILITY APIs ---
 export const fetchServices = () => request('/api/services/');
 
+export const checkServiceability = (pincode, category = 'FOOD') =>
+  request(
+    `/api/check-serviceability/?pincode=${encodeURIComponent(pincode)}&category=${encodeURIComponent(category)}`
+  );
+
 // --- ORDERS APIs ---
-export const createOrder = (token, orderPayload) =>
-  request('/api/orders/create/', {
+export const createOrder = (token, orderPayload) => {
+  return request('/api/orders/create/', {
     method: 'POST',
     token,
     body: orderPayload,
+  }).catch(async (error) => {
+    // Agar token invalid ya expired ho, toh token clear kar do aur alert dikhao
+    if (error.message && error.message.includes('token not valid')) {
+      await AsyncStorage.multiRemove(['userToken', 'userName']);
+      Alert.alert('Session Expired', 'Pehle dobara Login karein.');
+    }
+    throw error;
   });
+};
 
 export const fetchMyOrders = (token) =>
   request('/api/orders/', {

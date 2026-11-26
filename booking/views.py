@@ -1,11 +1,59 @@
 from django.contrib.auth.models import User
 from django.db import transaction
-from rest_framework import status
+from rest_framework import generics, status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
-from .models import Service, Booking, Order
-from .serializers import ServiceSerializer, BookingSerializer, OrderSerializer
+
+from .models import (
+    Booking,
+    CSCDocumentRequest,
+    CSCService,
+    Order,
+    Service,
+    ServiceArea,
+)
+from .serializers import (
+    BookingSerializer,
+    CSCDocumentRequestSerializer,
+    CSCServiceSerializer,
+    OrderSerializer,
+    ServiceSerializer,
+)
+
+
+# Active CSC services list API (Read-only)
+class CSCServiceListView(generics.ListAPIView):
+    queryset = CSCService.objects.filter(is_active=True).order_by('name')
+    serializer_class = CSCServiceSerializer
+
+
+# Customer CSC Document Request Submit API (Multipart Form Data)
+class CSCDocumentRequestCreateView(generics.CreateAPIView):
+    queryset = CSCDocumentRequest.objects.all()
+    serializer_class = CSCDocumentRequestSerializer
+    parser_classes = [MultiPartParser, FormParser]
+
+
+@api_view(['GET'])
+def track_csc_requests(request):
+    mobile = (request.query_params.get('mobile') or '').strip()
+    if not mobile:
+        return Response(
+            {'error': 'Mobile number is required.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    requests_qs = (
+        CSCDocumentRequest.objects.filter(mobile_number=mobile)
+        .select_related('selected_service')
+        .order_by('-created_at')
+    )
+    serializer = CSCDocumentRequestSerializer(
+        requests_qs, many=True, context={'request': request}
+    )
+    return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 @api_view(['GET'])
@@ -51,7 +99,7 @@ def get_my_bookings(request):
             'customer_name': b.customer_name,
             'service_name': b.service.name,
             'date': b.booking_date,
-            'time': str(b.booking_time)
+            'time': str(b.booking_time),
         })
     return Response(booking_data)
 
@@ -67,15 +115,130 @@ def cancel_booking(request, booking_id):
         return Response({'error': 'Booking nahi mili.'}, status=status.HTTP_404_NOT_FOUND)
 
 
-# --- NAYA MULTI-ITEM ORDER ENDPOINT ---
+# --- PINCODE SERVICEABILITY CHECK ---
+
+def _is_category_pincode_serviceable(pincode, category='FOOD'):
+    clean_pin = str(pincode or '').strip()
+    if len(clean_pin) != 6 or not clean_pin.isdigit():
+        return False
+    qs = ServiceArea.objects.filter(is_active=True, pincode=clean_pin)
+    cat = (category or 'FOOD').strip().upper()
+    if cat == 'FOOD':
+        return qs.filter(allow_food=True).exists()
+    if cat == 'ELEC':
+        return qs.filter(allow_electrician=True).exists()
+    if cat == 'CSC':
+        return qs.filter(allow_csc=True).exists()
+    return qs.exists()
+
+
+@api_view(['GET'])
+def check_serviceability(request):
+    pincode = (request.query_params.get('pincode') or '').strip()
+    category = (request.query_params.get('category') or 'FOOD').strip().upper()
+
+    if len(pincode) != 6 or not pincode.isdigit():
+        return Response(
+            {
+                "serviceable": False,
+                "message": "Kripya sahi 6-digit pincode darj karein.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    areas = ServiceArea.objects.filter(is_active=True, pincode=pincode)
+
+    if category == 'FOOD':
+        matched = areas.filter(allow_food=True).first()
+        service_label = "Food delivery"
+        allowed_qs = ServiceArea.objects.filter(is_active=True, allow_food=True)
+    elif category == 'ELEC':
+        matched = areas.filter(allow_electrician=True).first()
+        service_label = "Electrician service"
+        allowed_qs = ServiceArea.objects.filter(is_active=True, allow_electrician=True)
+    elif category == 'CSC':
+        matched = areas.filter(allow_csc=True).first()
+        service_label = "CSC service"
+        allowed_qs = ServiceArea.objects.filter(is_active=True, allow_csc=True)
+    else:
+        matched = areas.first()
+        service_label = "Service"
+        allowed_qs = ServiceArea.objects.filter(is_active=True)
+
+    if matched:
+        return Response(
+            {
+                "serviceable": True,
+                "area_name": matched.name,
+                "city": matched.city,
+                "pincode": matched.pincode,
+                "message": f"Service available in {matched.name} ({matched.pincode}).",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    allowed_pincodes = list(
+        allowed_qs.exclude(pincode='').values_list('pincode', flat=True).distinct()
+    )
+    pin_hint = f" (Allowed pincodes: {', '.join(allowed_pincodes)})" if allowed_pincodes else ""
+
+    return Response(
+        {
+            "serviceable": False,
+            "message": f"{service_label} abhi pincode {pincode} par available nahi hai.{pin_hint}",
+        },
+        status=status.HTTP_200_OK,
+    )
+
+# --- MULTI-ITEM ORDER ENDPOINT ---
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def create_order(request):
-    if not request.data.get('items'):
+    raw_items = request.data.get('items')
+    if not raw_items or not isinstance(raw_items, list):
         return Response(
             {"error": "Cart khali hai, order place nahi ho sakta."},
-            status=status.HTTP_400_BAD_REQUEST
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    item_ids = [
+        row.get('service') or row.get('service_id') or row.get('id')
+        for row in raw_items
+        if isinstance(row, dict)
+    ]
+    has_food_item = Service.objects.filter(id__in=item_ids, category='FOOD').exists()
+    has_elec_item = Service.objects.filter(id__in=item_ids, category='ELEC').exists()
+    pin_value = request.data.get('pincode')
+
+    if has_food_item and not _is_category_pincode_serviceable(pin_value, 'FOOD'):
+        allowed_pincodes = list(
+            ServiceArea.objects.filter(is_active=True, allow_food=True)
+            .exclude(pincode='')
+            .values_list('pincode', flat=True)
+            .distinct()
+        )
+        pin_info = f" (Allowed pincodes: {', '.join(allowed_pincodes)})" if allowed_pincodes else ""
+        return Response(
+            {
+                "error": f"Food delivery abhi sirf serviceable pincodes{pin_info} ke liye available hai."
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if has_elec_item and not _is_category_pincode_serviceable(pin_value, 'ELEC'):
+        allowed_pincodes = list(
+            ServiceArea.objects.filter(is_active=True, allow_electrician=True)
+            .exclude(pincode='')
+            .values_list('pincode', flat=True)
+            .distinct()
+        )
+        pin_info = f" (Allowed pincodes: {', '.join(allowed_pincodes)})" if allowed_pincodes else ""
+        return Response(
+            {
+                "error": f"Electrician service abhi sirf serviceable pincodes{pin_info} ke liye available hai."
+            },
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
@@ -88,45 +251,38 @@ def create_order(request):
     except Exception as e:
         return Response(
             {"error": str(e)},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_my_orders(request):
-    # Sirf logged-in user ke orders nikalein, newest first
     orders = Order.objects.filter(user=request.user).order_by('-created_at')
     serializer = OrderSerializer(orders, many=True)
     return Response(serializer.data)
+
+
 @api_view(['PATCH', 'POST'])
 @permission_classes([IsAuthenticated])
 def cancel_order(request, order_id):
     try:
-        # Sirf logged-in user ka hi order dhoondhein (security check)
         order = Order.objects.get(id=order_id, user=request.user)
     except Order.DoesNotExist:
         return Response(
             {'error': 'Order nahi mila.'},
-            status=status.HTTP_404_NOT_FOUND
+            status=status.HTTP_404_NOT_FOUND,
         )
 
-    # Sirf PENDING orders hi cancel ho sakte hain
     if order.status != 'PENDING':
         return Response(
             {'error': f'Yeh order ab cancel nahi ho sakta kyunki status {order.status} hai.'},
-            status=status.HTTP_400_BAD_REQUEST
+            status=status.HTTP_400_BAD_REQUEST,
         )
 
     order.status = 'CANCELLED'
     order.save()
     return Response({'message': f'Order #{order.id} successfully cancel ho gaya!'})
-
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated, IsAdminUser
-from rest_framework.response import Response
-from rest_framework import status
-from .models import Service, Order
-from .serializers import ServiceSerializer, OrderSerializer
 
 
 # 1. Check current user role (is_staff)

@@ -1,6 +1,24 @@
 from rest_framework import serializers
 from datetime import date
-from .models import Booking, Service, Order, OrderItem
+from decimal import Decimal
+from django.db import transaction
+from .models import Booking, Service, Order, OrderItem, CSCDocumentRequest, CSCService
+
+
+class CSCServiceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CSCService
+        fields = '__all__'
+
+
+class CSCDocumentRequestSerializer(serializers.ModelSerializer):
+    service_name = serializers.CharField(source='selected_service.name', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = CSCDocumentRequest
+        fields = '__all__'
+        read_only_fields = ['status', 'is_completed', 'receiving_file', 'created_at']
 
 
 class ServiceSerializer(serializers.ModelSerializer):
@@ -21,8 +39,6 @@ class BookingSerializer(serializers.ModelSerializer):
 
 
 # --- NAYA ORDER SERIALIZER (NESTED) ---
-from decimal import Decimal
-from django.db import transaction
 
 class OrderItemSerializer(serializers.ModelSerializer):
     service_name = serializers.ReadOnlyField(source='service.name')
@@ -31,6 +47,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         model = OrderItem
         fields = ['id', 'service', 'service_name', 'quantity', 'price']
         read_only_fields = ['price']
+
 
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True)
@@ -42,6 +59,7 @@ class OrderSerializer(serializers.ModelSerializer):
             'id',
             'customer_username',
             'phone_number',
+            'pincode',
             'delivery_address',
             'instructions',
             'preferred_slot',
@@ -82,7 +100,7 @@ class OrderSerializer(serializers.ModelSerializer):
             user=user,
             delivery_fee=delivery_fee,
             total_amount=grand_total,
-            **validated_data,    
+            **validated_data,
         )
 
         for item in items_data:

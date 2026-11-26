@@ -9,6 +9,7 @@ import CartDrawer from './components/CartDrawer';
 import MyOrdersView from './components/MyOrdersView';
 import AboutPage from './pages/AboutPage';
 import ContactPage from './pages/ContactPage';
+import CSCScreen from './components/CSCScreen'; // Component import karein
 
 function CatalogSection({ services, categoryFilter, searchQuery, loading, error, getItemQuantity, addToCart, removeFromCart }) {
   const navigate = useNavigate();
@@ -373,6 +374,7 @@ function App() {
           <Route path="/" element={<CatalogSection {...catalogProps} categoryFilter="ALL" />} />
           <Route path="/food" element={<CatalogSection {...catalogProps} categoryFilter="FOOD" />} />
           <Route path="/electrician" element={<CatalogSection {...catalogProps} categoryFilter="ELEC" />} />
+          <Route path="/csc" element={<CSCScreen />} /> {/* CSC Screen route */}
           <Route
             path="/orders"
             element={token ? <MyOrdersView token={token} onReorder={handleReorder} /> : <Navigate to="/" />}

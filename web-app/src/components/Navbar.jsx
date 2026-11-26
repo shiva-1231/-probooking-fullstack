@@ -21,6 +21,7 @@ export default function Navbar({
     { path: '/', label: 'Home' },
     { path: '/food', label: '🍔 Food' },
     { path: '/electrician', label: '⚡ Electrician' },
+    { path: '/csc', label: '🏛️ CSC Kendra' },
     { path: '/about', label: 'About' },
     { path: '/contact', label: 'Contact' },
   ];

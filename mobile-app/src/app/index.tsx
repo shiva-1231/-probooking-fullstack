@@ -27,6 +27,7 @@ import ServiceGrid from '../components/ServiceGrid';
 import CartModal from '../components/CartModal';
 import ProfileScreen from '../screens/ProfileScreen';
 import OrdersScreen from '../screens/OrdersScreen';
+import CSCScreen from '../screens/CSCScreen';
 
 export default function Home() {
   // Services & Category Navigation
@@ -52,6 +53,7 @@ export default function Home() {
   const [showCartView, setShowCartView] = useState(false);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [pincode, setPincode] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [instructions, setInstructions] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('COD');
@@ -61,16 +63,18 @@ export default function Home() {
   useEffect(() => {
     const initializeApp = async () => {
       try {
-        const [savedToken, savedUsername, savedPhone, savedAddress] = await AsyncStorage.multiGet([
-          'userToken',
-          'userName',
-          'userPhone',
-          'userAddress',
-        ]);
-
+        const [savedToken, savedUsername, savedPhone, savedPincode, savedAddress] =
+          await AsyncStorage.multiGet([
+            'userToken',
+            'userName',
+            'userPhone',
+            'userPincode',
+            'userAddress',
+          ]);
         if (savedToken[1]) setToken(savedToken[1]);
         if (savedUsername[1]) setUsername(savedUsername[1]);
         if (savedPhone[1]) setPhoneNumber(savedPhone[1]);
+        if (savedPincode[1]) setPincode(savedPincode[1]);
         if (savedAddress[1]) setDeliveryAddress(savedAddress[1]);
       } catch (error) {
         console.error('Storage Load Error:', error);
@@ -78,7 +82,6 @@ export default function Home() {
         loadServices();
       }
     };
-
     initializeApp();
   }, []);
 
@@ -107,13 +110,15 @@ export default function Home() {
   };
 
   const removeFromCart = (serviceId) => {
-    setCart((prevCart) =>
-      prevCart
-        .map((item) =>
+    setCart((prevCart) => {
+      const existing = prevCart.find((item) => item.id === serviceId);
+      if (existing && existing.quantity > 1) {
+        return prevCart.map((item) =>
           item.id === serviceId ? { ...item, quantity: item.quantity - 1 } : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
+        );
+      }
+      return prevCart.filter((item) => item.id !== serviceId);
+    });
   };
 
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -134,12 +139,9 @@ export default function Home() {
           ['userName', username],
         ]);
         Alert.alert('Welcome!', 'Login Successful 🎉');
-
-        setToken(data.access);
-        Alert.alert('Welcome!', 'Login Successful 🎉');
       }
     } catch (error) {
-      Alert.alert('Login Failed', error.message || 'Username ya Password galat hai!');
+      Alert.alert('Login Failed', error.message || 'Username ya Password galat hai.');
     }
   };
 
@@ -159,12 +161,14 @@ export default function Home() {
 
   // --- ORDER HANDLERS ---
   const submitOrderToBackend = async (selectedPaymentStatus, utr = '') => {
+    const cleanPin = pincode.trim();
     const finalInstructions = utr
       ? `${instructions.trim()} [UPI Ref: ${utr}]`.trim()
       : instructions.trim();
 
     const orderPayload = {
       phone_number: phoneNumber.trim(),
+      pincode: cleanPin,
       delivery_address: deliveryAddress.trim(),
       instructions: finalInstructions,
       payment_method: paymentMethod,
@@ -180,6 +184,7 @@ export default function Home() {
       const data = await createOrder(token, orderPayload);
       await AsyncStorage.multiSet([
         ['userPhone', phoneNumber.trim()],
+        ['userPincode', cleanPin],
         ['userAddress', deliveryAddress.trim()],
       ]);
 
@@ -190,6 +195,9 @@ export default function Home() {
       setCart([]);
       setInstructions('');
       setShowCartView(false);
+      setPhoneNumber('');
+      setDeliveryAddress('');
+      setShowUpiModal(false);
     } catch (error) {
       Alert.alert('Order Failed', error.message || 'Order place nahi ho paya.');
     } finally {
@@ -201,11 +209,15 @@ export default function Home() {
   const handlePlaceOrder = () => {
     if (!token) {
       setShowCartView(false);
-      Alert.alert('Login Zaroori Hai', 'Order place karne ke liye pehle Login karein!');
+      Alert.alert('Login Zaroori Hai', 'Order place karne ke liye pehle Login karein.');
       return;
     }
     if (cart.length === 0) {
       Alert.alert('Empty Cart', 'Pehle cart mein kuch items add karein.');
+      return;
+    }
+    if (!pincode || pincode.trim().length !== 6) {
+      Alert.alert('Pincode Missing', 'Sahi 6-digit pincode daalein!');
       return;
     }
     if (!phoneNumber || phoneNumber.trim().length < 10) {
@@ -216,7 +228,6 @@ export default function Home() {
       Alert.alert('Address Missing', 'Apna poora delivery ya service address likhein!');
       return;
     }
-
     if (paymentMethod === 'ONLINE') {
       setShowUpiModal(true);
     } else {
@@ -289,7 +300,6 @@ export default function Home() {
           setShowProfileView(false);
           setIsLoginView(true);
         }}
-
       />
     );
   }
@@ -316,7 +326,6 @@ export default function Home() {
             <Text style={styles.title}>ProBooking</Text>
             <Text style={styles.subtitle}>Apni pasandida service book karein</Text>
           </View>
-
           {token && (
             <TouchableOpacity
               onPress={() => setShowProfileView(true)}
@@ -357,33 +366,46 @@ export default function Home() {
             <Text style={styles.sectionTitle}>1. Service Category Chunein</Text>
 
             {selectedCategory === null ? (
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 20 }}>
-                <TouchableOpacity
-                  onPress={() => {
-                    setSelectedCategory('FOOD');
-                    setSearchQuery('');
-                  }}
-                  style={{ flex: 1, backgroundColor: COLORS.food, padding: 20, borderRadius: 16, marginRight: 10, alignItems: 'center', elevation: 4 }}
-                >
-                  <Ionicons name="fast-food" size={40} color="white" style={{ marginBottom: 10 }} />
-                  <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
-                    Hotel & Food
-                  </Text>
-                </TouchableOpacity>
+              <>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginHorizontal: 16, marginBottom: 20 }}>
+                  {/* Food Button */}
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedCategory('FOOD');
+                      setSearchQuery('');
+                    }}
+                    style={{ flex: 1, backgroundColor: COLORS.food, padding: 20, borderRadius: 16, marginRight: 10, alignItems: 'center' }}
+                  >
+                    <Ionicons name="fast-food" size={40} color="white" style={{ marginBottom: 10 }} />
+                    <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>Hotel & Food</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  onPress={() => {
-                    setSelectedCategory('ELEC');
-                    setSearchQuery('');
-                  }}
-                  style={{ flex: 1, backgroundColor: COLORS.elec, padding: 20, borderRadius: 16, marginLeft: 10, alignItems: 'center', elevation: 4 }}
-                >
-                  <Ionicons name="flash" size={40} color="white" style={{ marginBottom: 10 }} />
-                  <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
-                    Electrician
-                  </Text>
-                </TouchableOpacity>
-              </View>
+                  {/* Electrician Button */}
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedCategory('ELEC');
+                      setSearchQuery('');
+                    }}
+                    style={{ flex: 1, backgroundColor: COLORS.elec, padding: 20, borderRadius: 16, marginLeft: 10, alignItems: 'center' }}
+                  >
+                    <Ionicons name="flash" size={40} color="white" style={{ marginBottom: 10 }} />
+                    <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>Electrician</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* CSC Kendra Button */}
+                <View style={{ marginHorizontal: 16, marginBottom: 20 }}>
+                  <TouchableOpacity
+                    style={styles.cscButton}
+                    onPress={() => setSelectedCategory('CSC')}
+                  >
+                    <Ionicons name="document-text" size={40} color="white" style={{ marginBottom: 10 }} />
+                    <Text style={styles.cscButtonText}>🏛️ CSC Jan Sewa Kendra</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : selectedCategory === 'CSC' ? (
+              <CSCScreen onBackToCategories={() => setSelectedCategory(null)} />
             ) : (
               <ServiceGrid
                 services={services}
@@ -425,12 +447,11 @@ export default function Home() {
             </Text>
             <Text style={{ color: '#E0E7FF', fontSize: 13 }}>Total: ₹{cartTotal}</Text>
           </View>
-
           <TouchableOpacity
             onPress={() => setShowCartView(true)}
-            style={{ backgroundColor: 'white', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 10 }}
+            style={{ backgroundColor: 'white', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 16 }}
           >
-            <Text style={{ color: COLORS.primary, fontWeight: 'bold', fontSize: 14 }}>View Cart ➔</Text>
+            <Text style={{ color: COLORS.primary, fontWeight: 'bold', fontSize: 14 }}>View Cart</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -440,11 +461,11 @@ export default function Home() {
         visible={showCartView}
         onClose={() => setShowCartView(false)}
         cart={cart}
-        cartTotal={cartTotal}
         onAdd={addToCart}
         onRemove={removeFromCart}
-        onPlaceOrder={handlePlaceOrder}
-        isPlacingOrder={isPlacingOrder}
+        cartTotal={cartTotal}
+        pincode={pincode}
+        setPincode={setPincode}
         phoneNumber={phoneNumber}
         setPhoneNumber={setPhoneNumber}
         deliveryAddress={deliveryAddress}
@@ -455,6 +476,8 @@ export default function Home() {
         setPaymentMethod={setPaymentMethod}
         showUpiModal={showUpiModal}
         setShowUpiModal={setShowUpiModal}
+        onPlaceOrder={handlePlaceOrder}
+        isPlacingOrder={isPlacingOrder}
         onConfirmOnlinePayment={(utr) => submitOrderToBackend('UNPAID', utr)}
       />
     </SafeAreaView>
@@ -466,4 +489,17 @@ const styles = StyleSheet.create({
   title: { fontSize: 32, fontWeight: '900', color: COLORS.primary },
   subtitle: { fontSize: 16, color: 'gray' },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', color: COLORS.text, marginBottom: 15 },
+  cscButton: {
+    backgroundColor: '#0284c7',
+    padding: 20,
+    borderRadius: 16,
+    alignItems: 'center',
+    elevation: 3,
+  },
+  cscButtonText: {
+    color: 'white',
+    fontWeight: 'bold',
+    fontSize: 16,
+    textAlign: 'center',
+  },
 });

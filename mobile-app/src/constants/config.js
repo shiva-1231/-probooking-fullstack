@@ -1,5 +1,5 @@
 // Apne laptop ka current IPv4 address yahan rakhein
-export const BASE_URL = 'http://10.207.230.196:8000';
+export const BASE_URL = 'http://10.67.74.196:8000';
 
 export const COLORS = {
   primary: '#4F46E5',
