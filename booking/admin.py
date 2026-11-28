@@ -58,6 +58,7 @@ class OrderAdmin(admin.ModelAdmin):
         'id',
         'user',
         'phone_number',
+        'pincode',
         'total_amount',
         'payment_method',
         'payment_status',
@@ -65,7 +66,7 @@ class OrderAdmin(admin.ModelAdmin):
         'created_at',
     )
     list_filter = ('status', 'payment_method', 'payment_status', 'created_at')
-    search_fields = ('id', 'user__username', 'phone_number', 'delivery_address')
+    search_fields = ('id', 'user__username', 'phone_number', 'pincode', 'delivery_address')
     list_editable = ('status', 'payment_status')
     readonly_fields = ('user', 'total_amount', 'created_at')
     inlines = [OrderItemInline]
