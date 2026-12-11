@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BASE_URL } from '../config';
 
-export default function CSCScreen() {
+export default function CSCScreen({ token, onRequireLogin }) {
   const [services, setServices] = useState([]);
   const [selectedService, setSelectedService] = useState(null);
   const [fullName, setFullName] = useState('');
@@ -16,6 +16,15 @@ export default function CSCScreen() {
   const [trackedRequests, setTrackedRequests] = useState([]);
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackError, setTrackError] = useState('');
+
+  // Token prop ya localStorage se uthayein
+  const getAuthToken = () =>
+    token ||
+    localStorage.getItem('access_token') ||
+    localStorage.getItem('access') ||
+    localStorage.getItem('token');
+
+  const isLoggedIn = Boolean(getAuthToken());
 
   useEffect(() => {
     fetch(`${BASE_URL}/api/csc-services/`)
@@ -36,6 +45,14 @@ export default function CSCScreen() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    const authToken = getAuthToken();
+    if (!authToken) {
+      alert('Document upload karne ke liye pehle Login karna zaroori hai.');
+      if (onRequireLogin) onRequireLogin();
+      return;
+    }
+
     if (!fullName.trim() || !mobileNumber.trim() || !documentFile) {
       alert('Please fill Full Name, Mobile Number, and attach a Document.');
       return;
@@ -53,8 +70,17 @@ export default function CSCScreen() {
     try {
       const response = await fetch(`${BASE_URL}/api/csc-requests/`, {
         method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
         body: formData,
       });
+
+      if (response.status === 401) {
+        alert('Aapka session expire ho gaya hai. Kripya dobara Login karein.');
+        if (onRequireLogin) onRequireLogin();
+        return;
+      }
 
       if (response.ok) {
         alert('Success! Your document request has been submitted.');
@@ -78,6 +104,14 @@ export default function CSCScreen() {
 
   const handleTrackStatus = async (e) => {
     e.preventDefault();
+
+    const authToken = getAuthToken();
+    if (!authToken) {
+      setTrackError('Request status check karne ke liye pehle Login karein.');
+      if (onRequireLogin) onRequireLogin();
+      return;
+    }
+
     const cleanMobile = trackMobile.trim();
     if (!cleanMobile) {
       setTrackError('Please enter a mobile number to check status.');
@@ -88,8 +122,21 @@ export default function CSCScreen() {
     setTrackError('');
     try {
       const response = await fetch(
-  `${BASE_URL}/api/csc-requests/track/?mobile=${encodeURIComponent(cleanMobile)}`
-);
+        `${BASE_URL}/api/csc-requests/track/?mobile_number=${encodeURIComponent(cleanMobile)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+          },
+        }
+      );
+
+      if (response.status === 401) {
+        setTrackError('Session expire ho gaya hai. Kripya dobara Login karein.');
+        setTrackedRequests([]);
+        if (onRequireLogin) onRequireLogin();
+        return;
+      }
+
       const data = await response.json().catch(() => []);
       if (!response.ok) {
         setTrackError(data.error || data.detail || 'Could not fetch status.');
@@ -106,6 +153,24 @@ export default function CSCScreen() {
 
   return (
     <div style={{ maxWidth: '680px', margin: '30px auto', padding: '0 16px 40px' }}>
+      {/* Login Warning Banner */}
+      {!isLoggedIn && (
+        <div
+          style={{
+            background: '#fef3c7',
+            border: '1px solid #f59e0b',
+            color: '#92400e',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            marginBottom: '16px',
+            fontWeight: '600',
+            fontSize: '14px',
+          }}
+        >
+          🔒 Document upload ya status check karne ke liye pehle apna account Login karein.
+        </div>
+      )}
+
       {/* Submit Form Card */}
       <div
         style={{
