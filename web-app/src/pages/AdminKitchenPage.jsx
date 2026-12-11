@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { fetchStaffOrders, updateStaffOrder, toggleServiceStock } from '../services/api';
+import ShippingLabelModal from '../components/ShippingLabelModal';
 
 function playOrderAlertSound() {
   try {
@@ -26,6 +27,7 @@ export default function AdminKitchenPage({ token, services, onRefreshServices })
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('ORDERS'); // 'ORDERS' | 'STOCK'
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [selectedOrderForLabel, setSelectedOrderForLabel] = useState(null);
   const highestOrderIdRef = useRef(null);
 
   const loadAllOrders = useCallback(
@@ -304,6 +306,22 @@ export default function AdminKitchenPage({ token, services, onRefreshServices })
                         💵 Mark Paid
                       </button>
                     )}
+
+                    <button
+                      onClick={() => setSelectedOrderForLabel(order)}
+                      style={{
+                        background: '#0F172A',
+                        color: '#FFFFFF',
+                        border: 'none',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        fontWeight: '700',
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      🖨️ Print Label
+                    </button>
                   </div>
                 )}
               </div>
@@ -350,6 +368,14 @@ export default function AdminKitchenPage({ token, services, onRefreshServices })
             </div>
           ))}
         </div>
+      )}
+
+      {/* Shipping Label Print Modal */}
+      {selectedOrderForLabel && (
+        <ShippingLabelModal
+          order={selectedOrderForLabel}
+          onClose={() => setSelectedOrderForLabel(null)}
+        />
       )}
     </div>
   );
