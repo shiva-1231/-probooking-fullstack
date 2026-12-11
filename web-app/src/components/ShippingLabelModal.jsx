@@ -1,9 +1,25 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import JsBarcode from 'jsbarcode';
+
+// 👇 Apni Shop ki details yahan set karein
+const SHOP_DETAILS = {
+  name: 'PROBOOKING',
+  tagline: 'Hotel, Food & Local Services',
+  address: 'Main Market, Bilgram, UP - 241301',
+  phone: '+91 98765 43210',
+  gstin: '', // GST number ho toh yahan likhein, warna khali chhod dein
+};
+
+const PRINTER_SIZES = {
+  A4: { label: 'Normal A4 Paper', width: '380px', pageCss: 'A4 portrait', bodyPad: '10mm' },
+  THERMAL_4X6: { label: '4x6 inch Thermal Label', width: '96mm', pageCss: '4in 6in', bodyPad: '2mm' },
+  THERMAL_80MM: { label: '80mm Thermal Receipt', width: '74mm', pageCss: '80mm auto', bodyPad: '2mm' },
+};
 
 export default function ShippingLabelModal({ order, onClose }) {
   const barcodeRef = useRef(null);
   const labelRef = useRef(null);
+  const [printerSize, setPrinterSize] = useState('A4');
 
   const orderCode = `PB-${String(order.id).padStart(5, '0')}`;
   const isCOD = order.payment_method === 'COD' && order.payment_status !== 'PAID';
@@ -14,56 +30,77 @@ export default function ShippingLabelModal({ order, onClose }) {
       JsBarcode(barcodeRef.current, orderCode, {
         format: 'CODE128',
         lineColor: '#000000',
-        width: 2,
-        height: 48,
+        width: printerSize === 'THERMAL_80MM' ? 1.5 : 2,
+        height: printerSize === 'THERMAL_80MM' ? 38 : 48,
         displayValue: true,
-        fontSize: 14,
+        fontSize: 13,
         margin: 4,
       });
     }
-  }, [order, orderCode]);
+  }, [order, orderCode, printerSize]);
 
   const handlePrint = () => {
     if (!labelRef.current) return;
-    const printWindow = window.open('', '_blank', 'width=450,height=650');
-    if (!printWindow) {
-      alert('Popup block ho gaya hai. Kripya browser mein popup allow karein.');
-      return;
-    }
+    const selected = PRINTER_SIZES[printerSize] || PRINTER_SIZES.A4;
 
-    printWindow.document.write(`
+    // Silent hidden iframe — no new tab, no popup blocker
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(`
       <!DOCTYPE html>
       <html>
         <head>
           <title>Shipping Label - ${orderCode}</title>
           <style>
-            * { box-sizing: border-box; font-family: Arial, sans-serif; }
-            body { margin: 0; padding: 12px; background: #fff; color: #000; }
+            @page {
+              size: ${selected.pageCss};
+              margin: 0;
+            }
+            * {
+              box-sizing: border-box;
+              font-family: Arial, sans-serif;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+            html, body {
+              margin: 0;
+              padding: ${selected.bodyPad};
+              background: #fff;
+              color: #000;
+            }
             .label-box {
-              width: 100%;
-              max-width: 380px;
+              width: ${selected.width};
               margin: 0 auto;
               border: 2px solid #000;
-              padding: 12px;
-            }
-            @media print {
-              body { padding: 0; }
-              .label-box { border: 2px solid #000; max-width: 100%; }
+              padding: ${printerSize === 'THERMAL_80MM' ? '8px' : '12px'};
+              font-size: ${printerSize === 'THERMAL_80MM' ? '11px' : '13px'};
+              break-inside: avoid;
             }
           </style>
         </head>
         <body>
           ${labelRef.current.innerHTML}
-          <script>
-            window.onload = function() {
-              window.print();
-              window.onafterprint = function() { window.close(); };
-            };
-          </script>
         </body>
       </html>
     `);
-    printWindow.document.close();
+    doc.close();
+
+    iframe.contentWindow.focus();
+    setTimeout(() => {
+      iframe.contentWindow.print();
+      setTimeout(() => {
+        document.body.removeChild(iframe);
+      }, 1000);
+    }, 150);
   };
 
   const formattedDate = order.created_at
@@ -93,7 +130,7 @@ export default function ShippingLabelModal({ order, onClose }) {
         style={{
           background: '#fff',
           borderRadius: '12px',
-          maxWidth: '430px',
+          maxWidth: '450px',
           width: '100%',
           maxHeight: '92vh',
           overflowY: 'auto',
@@ -101,35 +138,57 @@ export default function ShippingLabelModal({ order, onClose }) {
           boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
         }}
       >
-        {/* Top Action Buttons */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}>
+        {/* Top Controls: Printer Size + Print + Close */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', marginBottom: '12px' }}>
+          <select
+            value={printerSize}
+            onChange={(e) => setPrinterSize(e.target.value)}
+            style={{
+              padding: '8px 10px',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              fontSize: '13px',
+              fontWeight: '600',
+              flex: '1 1 160px',
+            }}
+          >
+            {Object.entries(PRINTER_SIZES).map(([key, cfg]) => (
+              <option key={key} value={key}>
+                {cfg.label}
+              </option>
+            ))}
+          </select>
+
           <button
             onClick={handlePrint}
             style={{
               background: '#16a34a',
               color: '#fff',
               border: 'none',
-              padding: '10px 16px',
+              padding: '8px 14px',
               borderRadius: '8px',
               fontWeight: 'bold',
               cursor: 'pointer',
+              fontSize: '13px',
             }}
           >
-            🖨️ Print Shipping Label
+            🖨️ Print
           </button>
+
           <button
             onClick={onClose}
             style={{
               background: '#e2e8f0',
               color: '#0f172a',
               border: 'none',
-              padding: '10px 14px',
+              padding: '8px 12px',
               borderRadius: '8px',
               fontWeight: 'bold',
               cursor: 'pointer',
+              fontSize: '13px',
             }}
           >
-            ✕ Close
+            ✕
           </button>
         </div>
 
@@ -145,24 +204,30 @@ export default function ShippingLabelModal({ order, onClose }) {
               fontSize: '13px',
             }}
           >
-            {/* Header */}
+            {/* Shop Header */}
             <div
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
-                alignItems: 'center',
+                alignItems: 'flex-start',
                 borderBottom: '2px solid #000',
                 paddingBottom: '8px',
                 marginBottom: '8px',
+                gap: '8px',
               }}
             >
               <div>
                 <div style={{ fontSize: '18px', fontWeight: '900', letterSpacing: '0.5px' }}>
-                  PROBOOKING
+                  {SHOP_DETAILS.name}
                 </div>
-                <div style={{ fontSize: '11px' }}>Express Local Delivery</div>
+                <div style={{ fontSize: '11px' }}>{SHOP_DETAILS.tagline}</div>
+                <div style={{ fontSize: '10px', marginTop: '2px' }}>{SHOP_DETAILS.address}</div>
+                <div style={{ fontSize: '10px' }}>
+                  <strong>Ph:</strong> {SHOP_DETAILS.phone}
+                  {SHOP_DETAILS.gstin ? ` | GSTIN: ${SHOP_DETAILS.gstin}` : ''}
+                </div>
               </div>
-              <div style={{ textAlign: 'right', fontSize: '11px' }}>
+              <div style={{ textAlign: 'right', fontSize: '11px', whiteSpace: 'nowrap' }}>
                 <div><strong>Order:</strong> {orderCode}</div>
                 <div>{formattedDate}</div>
               </div>
@@ -191,10 +256,10 @@ export default function ShippingLabelModal({ order, onClose }) {
                 marginBottom: '10px',
               }}
             >
-              <div style={{ fontSize: '14px', fontWeight: '900', letterSpacing: '0.5px' }}>
+              <div style={{ fontSize: '13px', fontWeight: '900', letterSpacing: '0.5px' }}>
                 {isCOD ? 'COD — CASH ON DELIVERY' : 'PREPAID — ALREADY PAID'}
               </div>
-              <div style={{ fontSize: '16px', fontWeight: '900', marginTop: '2px' }}>
+              <div style={{ fontSize: '15px', fontWeight: '900', marginTop: '2px' }}>
                 {isCOD ? `COLLECT CASH: ₹${cashToCollect}` : 'DO NOT COLLECT CASH (₹0.00)'}
               </div>
             </div>
